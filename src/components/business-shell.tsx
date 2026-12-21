@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Loader2, LogOut, Menu, TrendingUp } from "lucide-react";
 import { AppSidebar } from "@/components/app-sidebar";
 import { PinLoginScreen } from "@/components/pin-login-screen";
+import { InstallAppButton } from "@/components/pwa-provider";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -150,15 +151,18 @@ export function BusinessShell() {
             <span className="text-sm font-semibold">SPC Business</span>
           </div>
 
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Lock"
-            onClick={handleLockApp}
-            className="text-muted-foreground hover:text-destructive"
-          >
-            <LogOut className="size-4" />
-          </Button>
+          <div className="flex items-center gap-1">
+            <InstallAppButton variant="icon" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Lock"
+              onClick={handleLockApp}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <LogOut className="size-4" />
+            </Button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-7">

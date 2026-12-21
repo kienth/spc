@@ -9,6 +9,7 @@ import {
   Loader2,
   TrendingUp,
 } from "lucide-react";
+import { InstallAppButton } from "@/components/pwa-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -172,6 +173,8 @@ export function PinLoginScreen({
             </form>
           </CardContent>
         </Card>
+
+        <InstallAppButton variant="subtle" />
       </div>
     </div>
   );

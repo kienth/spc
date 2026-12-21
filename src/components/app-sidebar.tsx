@@ -8,6 +8,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { BUSINESSES, type BusinessId } from "@/config/businesses";
+import { InstallAppButton } from "@/components/pwa-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -113,6 +114,8 @@ export function AppSidebar({
 
       {/* Footer Actions */}
       <div className="space-y-1.5 p-3">
+        <InstallAppButton variant="sidebar" />
+
         <Button
           variant="outline"
           size="sm"
