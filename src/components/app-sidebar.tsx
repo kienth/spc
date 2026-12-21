@@ -63,7 +63,7 @@ export function AppSidebar({
       <div className="flex-1 overflow-y-auto px-3 py-4">
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Businesses
+            Businesses v1
           </span>
           <Badge variant="secondary" className="text-[10px]">
             {BUSINESSES.length}
