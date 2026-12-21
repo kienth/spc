@@ -557,7 +557,8 @@ export function WaterVendoDashboard({
   ];
 
   return (
-    <div className="space-y-5 pb-20 animate-fade-in md:pb-0">
+    <>
+    <div className="space-y-5 pb-24 md:pb-0">
       {/* Compact Responsive Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -1362,11 +1363,12 @@ npm run clasp:open`}
         onSubmit={handleSaveTransaction}
         onSubmitBulk={handleSaveTransactionsBulk}
       />
+    </div>
 
       {/* Mobile Fixed Bottom Tab Bar (< md) */}
       <nav
         aria-label="Water Vendo navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur-md md:hidden"
       >
         <div className="grid h-15 grid-cols-5">
           {mobileNavItems.map((item) => {
@@ -1414,6 +1416,6 @@ npm run clasp:open`}
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
