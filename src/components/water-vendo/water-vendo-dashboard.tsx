@@ -2,16 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CalendarDays,
   CheckCircle2,
   Cloud,
   CloudOff,
   Download,
   Edit3,
+  Layers,
+  LayoutDashboard,
   Loader2,
   Lock,
   Plus,
+  ReceiptText,
   RefreshCw,
   Search,
+  Settings2,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -508,8 +513,21 @@ export function WaterVendoDashboard({
   const spcPct = Math.round(payload.config.spcShareRate * 100);
   const partnerPct = Math.round(payload.config.partnerShareRate * 100);
 
+  const mobileNavItems = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    {
+      id: "batches",
+      label: "Batches",
+      icon: Layers,
+      badge: batches.length > 0 ? batches.length : undefined,
+    },
+    { id: "daily", label: "Daily", icon: CalendarDays },
+    { id: "transactions", label: "Ledger", icon: ReceiptText },
+    { id: "settings", label: "Sync", icon: Settings2 },
+  ];
+
   return (
-    <div className="space-y-5 animate-fade-in">
+    <div className="space-y-5 pb-20 animate-fade-in md:pb-0">
       {/* Compact Responsive Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -631,30 +649,25 @@ export function WaterVendoDashboard({
         </div>
       )}
 
-      {/* Responsive Scrollable Tabs */}
+      {/* Desktop / Tablet Top Tabs (mobile uses fixed bottom tab bar) */}
       <Tabs value={activeTab} onValueChange={onActiveTabChange}>
-        <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
-          <TabsList className="inline-flex w-max min-w-full justify-start sm:w-auto sm:min-w-0">
-            <TabsTrigger value="overview" className="px-3 text-xs sm:text-sm">
-              Overview
-            </TabsTrigger>
-            <TabsTrigger value="batches" className="px-3 text-xs sm:text-sm">
-              Batches ({batches.length})
-            </TabsTrigger>
-            <TabsTrigger value="daily" className="px-3 text-xs sm:text-sm">
-              Daily
-            </TabsTrigger>
-            <TabsTrigger
-              value="transactions"
-              className="px-3 text-xs sm:text-sm"
-            >
-              Ledger ({filteredTransactions.length})
-            </TabsTrigger>
-            <TabsTrigger value="settings" className="px-3 text-xs sm:text-sm">
-              Sync
-            </TabsTrigger>
-          </TabsList>
-        </div>
+        <TabsList className="hidden md:inline-flex">
+          <TabsTrigger value="overview" className="px-3 text-sm">
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="batches" className="px-3 text-sm">
+            Batches ({batches.length})
+          </TabsTrigger>
+          <TabsTrigger value="daily" className="px-3 text-sm">
+            Daily
+          </TabsTrigger>
+          <TabsTrigger value="transactions" className="px-3 text-sm">
+            Ledger ({filteredTransactions.length})
+          </TabsTrigger>
+          <TabsTrigger value="settings" className="px-3 text-sm">
+            Sync
+          </TabsTrigger>
+        </TabsList>
 
         {/* OVERVIEW */}
         <TabsContent
@@ -1319,9 +1332,51 @@ npm run clasp:open`}
         onSubmit={handleSaveTransaction}
       />
 
+      {/* Mobile Fixed Bottom Tab Bar (< md) */}
+      <nav
+        aria-label="Water Vendo navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+      >
+        <div className="grid h-15 grid-cols-5">
+          {mobileNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onActiveTabChange(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+                  isActive
+                    ? "text-sky-600 dark:text-sky-400"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-sky-600 dark:bg-sky-400" />
+                )}
+                <span className="relative">
+                  <Icon
+                    className={`size-5 transition-transform duration-150 ${
+                      isActive ? "scale-105" : ""
+                    }`}
+                  />
+                  {item.badge !== undefined && (
+                    <span className="absolute -top-1 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-sky-600 px-1 text-[9px] font-bold text-white">
+                      {item.badge}
+                    </span>
+                  )}
+                </span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* Lightweight Toast Notification */}
       {toast && (
-        <div className="fixed right-4 bottom-4 left-4 z-50 flex justify-center pointer-events-none sm:left-auto">
+        <div className="pointer-events-none fixed right-4 bottom-20 left-4 z-50 flex justify-center md:bottom-4 md:left-auto">
           <div className="flex items-center gap-2 rounded-full border border-border bg-foreground px-4 py-2 text-xs font-medium text-background shadow-lg animate-fade-in">
             <CheckCircle2 className="size-3.5 text-emerald-400" />
             <span>{toast}</span>
