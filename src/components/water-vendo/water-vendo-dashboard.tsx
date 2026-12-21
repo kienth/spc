@@ -53,6 +53,7 @@ import { WATER_VENDO_SEED_TRANSACTIONS } from "@/data/water-vendo-seed";
 import {
   createRemoteBatch,
   createRemoteTransaction,
+  createRemoteTransactionsBulk,
   deleteRemoteBatch,
   deleteRemoteTransaction,
   fetchWaterVendoData,
@@ -300,6 +301,35 @@ export function WaterVendoDashboard({
       return buildPayloadFromTransactions(nextTransactions, prev.config);
     });
     showToast(rowIndex ? "Transaction updated" : "Transaction added");
+  }
+
+  async function handleSaveTransactionsBulk(items: TransactionFormInput[]) {
+    if (isLive && apiUrl) {
+      const updated = await createRemoteTransactionsBulk(apiUrl, items, apiPin);
+      setPayload(updated);
+      showToast(`Saved ${items.length} transactions`);
+      return;
+    }
+
+    setPayload((prev) => {
+      let nextRow = prev.transactions.reduce(
+        (max, tx) => Math.max(max, tx.rowIndex),
+        1
+      );
+      const appended: WaterVendoTransaction[] = items.map((input) => {
+        nextRow += 1;
+        return {
+          rowIndex: nextRow,
+          ...input,
+          dateKey: parseDateKey(input.time),
+        };
+      });
+      return buildPayloadFromTransactions(
+        [...prev.transactions, ...appended],
+        prev.config
+      );
+    });
+    showToast(`Added ${items.length} transactions`);
   }
 
   async function handleDeleteTransaction(tx: WaterVendoTransaction) {
@@ -1330,6 +1360,7 @@ npm run clasp:open`}
         onOpenChange={setDialogOpen}
         editingTransaction={editingTx}
         onSubmit={handleSaveTransaction}
+        onSubmitBulk={handleSaveTransactionsBulk}
       />
 
       {/* Mobile Fixed Bottom Tab Bar (< md) */}

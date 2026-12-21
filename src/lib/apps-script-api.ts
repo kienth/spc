@@ -173,6 +173,21 @@ export async function createRemoteTransaction(
   );
 }
 
+export async function createRemoteTransactionsBulk(
+  apiUrl: string,
+  transactions: TransactionFormInput[],
+  pin?: string
+): Promise<WaterVendoPayload> {
+  return postToAppsScript(
+    apiUrl,
+    {
+      action: "addTransactionsBulk",
+      transactions,
+    },
+    pin
+  );
+}
+
 export async function updateRemoteTransaction(
   apiUrl: string,
   rowIndex: number,

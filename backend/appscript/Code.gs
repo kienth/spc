@@ -372,6 +372,36 @@ function doPost(e) {
       return jsonResponse_(readWaterVendoPayload_());
     }
 
+    if (action === "addTransactionsBulk") {
+      var list = body.transactions;
+      if (!Array.isArray(list) || list.length === 0) {
+        return jsonResponse_({ ok: false, error: "transactions array is required" });
+      }
+      var rowsToInsert = [];
+      for (var ti = 0; ti < list.length; ti++) {
+        var item = list[ti] || {};
+        var amt = Number(item.amount);
+        if (isNaN(amt) || amt <= 0) {
+          continue;
+        }
+        var tType = item.type || "(+) Income";
+        rowsToInsert.push([
+          item.time || formatTimeCell_(new Date()),
+          tType,
+          amt,
+          item.category || (tType.indexOf("Income") !== -1 ? "Sale" : "Galloon"),
+          item.account || "Cash",
+          item.notes || "",
+        ]);
+      }
+      if (rowsToInsert.length === 0) {
+        return jsonResponse_({ ok: false, error: "No valid transactions to add" });
+      }
+      var startRow = sheet.getLastRow() + 1;
+      sheet.getRange(startRow, 1, rowsToInsert.length, 6).setValues(rowsToInsert);
+      return jsonResponse_(readWaterVendoPayload_());
+    }
+
     if (action === "updateTransaction") {
       var rowIndex = Number(body.rowIndex);
       var updated = body.transaction || body;
