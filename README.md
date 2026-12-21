@@ -28,21 +28,25 @@ npm run build
 
 ## Google Apps Script Backend (`clasp`)
 
-The backend lives in `backend/appscript/` and connects to Google Sheet `1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k`.
+The backend lives in `backend/appscript/` and connects automatically to the container-bound Google Sheet (or a `SPREADSHEET_ID` Script Property).
 
 ```bash
 # 1. Authenticate clasp with your Google account
 npm run clasp:login
 
-# 2. Create and bind the Apps Script project to your Google Sheet
-npm run clasp:create
-
-# 3. Push Code.gs and appsscript.json
+# 2. Push Code.gs and appsscript.json (after setting scriptId in backend/appscript/.clasp.json)
 npm run clasp:push
 
-# 4. Deploy as a Web App
+# 3. Deploy as a Web App
 npm run clasp:deploy
 ```
+
+### Protecting Your Data (PIN Lock)
+
+In Google Apps Script (**Project Settings → Script Properties**), add:
+- `API_PIN` = your secret passcode
+
+Your PIN is stored only in Google Apps Script (never in GitHub). Anyone visiting your site must enter the PIN to read or modify your Google Sheet.
 
 Copy the deployed `/exec` Web App URL and either:
 - Paste it in the app's **Sheet Sync & Clasp** tab, or

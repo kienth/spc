@@ -1,15 +1,16 @@
 /**
  * SPC Business Income Tracker - Water Vendo Google Apps Script Backend
  *
- * Connected Spreadsheet:
- * https://docs.google.com/spreadsheets/d/1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k/edit
+ * Security:
+ * - Set Script Property `API_PIN` in Apps Script -> Project Settings -> Script Properties
+ *   to require a PIN for all GET and POST requests.
+ * - Uses the container-bound spreadsheet automatically (or `SPREADSHEET_ID` Script Property).
  *
  * Deploy as Web App:
  * - Execute as: Me
  * - Who has access: Anyone
  */
 
-var DEFAULT_SPREADSHEET_ID = "1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k";
 var DEFAULT_TRANSACTIONS_SHEET = "export_12_20_26_1019";
 var DEFAULT_BATCHES_SHEET = "Payout Batches";
 var DEFAULT_GALLON_COST = 20;
@@ -19,7 +20,8 @@ var DEFAULT_PARTNER_RATE = 0.6;
 function getConfig_() {
   var props = PropertiesService.getScriptProperties();
   return {
-    spreadsheetId: props.getProperty("SPREADSHEET_ID") || DEFAULT_SPREADSHEET_ID,
+    spreadsheetId: props.getProperty("SPREADSHEET_ID") || "",
+    apiPin: (props.getProperty("API_PIN") || "").trim(),
     transactionsSheetName:
       props.getProperty("TRANSACTIONS_SHEET_NAME") || DEFAULT_TRANSACTIONS_SHEET,
     gallonCost: Number(props.getProperty("GALLON_COST") || DEFAULT_GALLON_COST),
@@ -30,9 +32,27 @@ function getConfig_() {
   };
 }
 
+function checkAuth_(providedPin) {
+  var cfg = getConfig_();
+  if (!cfg.apiPin) {
+    return { authorized: true, pinRequired: false };
+  }
+  var ok = String(providedPin || "").trim() === cfg.apiPin;
+  return { authorized: ok, pinRequired: true };
+}
+
 function getSpreadsheet_() {
   var cfg = getConfig_();
-  return SpreadsheetApp.openById(cfg.spreadsheetId);
+  if (cfg.spreadsheetId) {
+    return SpreadsheetApp.openById(cfg.spreadsheetId);
+  }
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  if (!active) {
+    throw new Error(
+      "No active spreadsheet found. Set SPREADSHEET_ID in Script Properties."
+    );
+  }
+  return active;
 }
 
 function getTransactionsSheet_() {
@@ -121,9 +141,15 @@ function jsonResponse_(payload) {
 
 function formatTimeCell_(value) {
   if (value instanceof Date) {
-    return Utilities.formatDate(value, "Asia/Manila", "MMM dd, yyyy h:mm a");
+    return Utilities.formatDate(value, "Asia/Manila", "MMM dd, yyyy");
   }
-  return String(value || "").trim();
+  var str = String(value || "").trim();
+  if (!str) return "";
+  var parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, "Asia/Manila", "MMM dd, yyyy");
+  }
+  return str;
 }
 
 function extractDateKey_(timeValue) {
@@ -142,6 +168,7 @@ function extractDateKey_(timeValue) {
 
 function readWaterVendoPayload_() {
   var cfg = getConfig_();
+  var ss = getSpreadsheet_();
   var sheet = getTransactionsSheet_();
   var lastRow = sheet.getLastRow();
   var transactions = [];
@@ -174,7 +201,6 @@ function readWaterVendoPayload_() {
     }
   }
 
-  // Build daily summary matching "Daily Summary & Shares"
   var dailyMap = {};
   for (var j = 0; j < transactions.length; j++) {
     var tx = transactions[j];
@@ -257,7 +283,7 @@ function readWaterVendoPayload_() {
   return {
     ok: true,
     business: "water-vendo",
-    spreadsheetId: cfg.spreadsheetId,
+    spreadsheetId: ss.getId(),
     sheetName: sheet.getName(),
     updatedAt: new Date().toISOString(),
     config: {
@@ -275,6 +301,17 @@ function readWaterVendoPayload_() {
 
 function doGet(e) {
   try {
+    var providedPin = (e && e.parameter && e.parameter.pin) || "";
+    var auth = checkAuth_(providedPin);
+    if (!auth.authorized) {
+      return jsonResponse_({
+        ok: false,
+        unauthorized: true,
+        pinRequired: true,
+        error: "Invalid or missing PIN",
+      });
+    }
+
     var action = (e && e.parameter && e.parameter.action) || "getWaterVendo";
 
     if (action === "health") {
@@ -282,6 +319,7 @@ function doGet(e) {
       return jsonResponse_({
         ok: true,
         status: "healthy",
+        pinRequired: auth.pinRequired,
         spreadsheetName: ss.getName(),
         sheets: ss.getSheets().map(function (s) {
           return s.getName();
@@ -303,6 +341,17 @@ function doPost(e) {
   try {
     var raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
     var body = JSON.parse(raw);
+
+    var auth = checkAuth_(body.pin);
+    if (!auth.authorized) {
+      return jsonResponse_({
+        ok: false,
+        unauthorized: true,
+        pinRequired: true,
+        error: "Invalid or missing PIN",
+      });
+    }
+
     var action = body.action || "";
     var sheet = getTransactionsSheet_();
 
@@ -314,7 +363,8 @@ function doPost(e) {
       if (isNaN(amountNum) || amountNum < 0) {
         return jsonResponse_({ ok: false, error: "Invalid amount" });
       }
-      var categoryStr = tx.category || (typeStr.indexOf("Income") !== -1 ? "Sale" : "Galloon");
+      var categoryStr =
+        tx.category || (typeStr.indexOf("Income") !== -1 ? "Sale" : "Galloon");
       var accountStr = tx.account || "Cash";
       var notesStr = tx.notes || "";
 
@@ -360,14 +410,17 @@ function doPost(e) {
     if (action === "addBatch") {
       var b = body.batch || body;
       if (!b.startDate || !b.endDate) {
-        return jsonResponse_({ ok: false, error: "startDate and endDate are required" });
+        return jsonResponse_({
+          ok: false,
+          error: "startDate and endDate are required",
+        });
       }
       var batchSheet = getBatchesSheet_(true);
       var newId = "batch-" + new Date().getTime();
       var nowLabel = formatTimeCell_(new Date());
       batchSheet.appendRow([
         newId,
-        b.name || (b.startDate + " to " + b.endDate),
+        b.name || b.startDate + " to " + b.endDate,
         b.startDate,
         b.endDate,
         false,

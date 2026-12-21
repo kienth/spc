@@ -2,17 +2,12 @@
 
 import {
   Droplets,
-  ExternalLink,
-  Layers,
+  LogOut,
   PlusCircle,
   Settings,
   TrendingUp,
 } from "lucide-react";
-import {
-  BUSINESSES,
-  type BusinessId,
-  UPCOMING_BUSINESS_SLOTS,
-} from "@/config/businesses";
+import { BUSINESSES, type BusinessId } from "@/config/businesses";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -22,6 +17,7 @@ interface AppSidebarProps {
   activeBusiness: BusinessId;
   onSelectBusiness: (id: BusinessId) => void;
   onOpenSettings: () => void;
+  onLockApp: () => void;
   isLiveConnected: boolean;
   className?: string;
 }
@@ -30,29 +26,28 @@ export function AppSidebar({
   activeBusiness,
   onSelectBusiness,
   onOpenSettings,
+  onLockApp,
   isLiveConnected,
   className,
 }: AppSidebarProps) {
-  const currentBiz = BUSINESSES.find((b) => b.id === activeBusiness);
-
   return (
     <aside
       className={cn(
-        "flex h-full w-64 flex-col border-r border-border bg-sidebar text-sidebar-foreground",
+        "flex h-full w-60 flex-col border-r border-border bg-sidebar text-sidebar-foreground",
         className
       )}
     >
       {/* Brand */}
-      <div className="flex items-center gap-3 px-4 py-4">
-        <div className="flex size-9 items-center justify-center rounded-lg bg-sky-600 text-white shadow-xs">
-          <TrendingUp className="size-5" />
+      <div className="flex items-center gap-2.5 px-4 py-4">
+        <div className="flex size-8 items-center justify-center rounded-lg bg-sky-600 text-white shadow-xs">
+          <TrendingUp className="size-4" />
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight">
             SPC Business
           </p>
-          <p className="truncate text-xs text-muted-foreground">
-            Income &amp; Profit Hub
+          <p className="truncate text-[11px] text-muted-foreground">
+            Income Hub
           </p>
         </div>
       </div>
@@ -63,9 +58,9 @@ export function AppSidebar({
       <div className="flex-1 overflow-y-auto px-3 py-4">
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Businesses v1
+            Businesses
           </span>
-          <Badge variant="secondary" className="text-[10px]">
+          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
             {BUSINESSES.length}
           </Badge>
         </div>
@@ -79,7 +74,7 @@ export function AppSidebar({
                 type="button"
                 onClick={() => onSelectBusiness(biz.id)}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-all duration-150 active:scale-[0.98]",
                   isActive
                     ? "bg-sky-600/10 font-medium text-sky-700 ring-1 ring-sky-600/20 dark:bg-sky-500/15 dark:text-sky-300"
                     : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
@@ -87,87 +82,56 @@ export function AppSidebar({
               >
                 <span
                   className={cn(
-                    "flex size-7 shrink-0 items-center justify-center rounded-md",
+                    "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
                     isActive
                       ? "bg-sky-600 text-white"
                       : "bg-muted text-muted-foreground"
                   )}
                 >
-                  <Droplets className="size-4" />
+                  <Droplets className="size-3.5" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate">{biz.name}</span>
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        isLiveConnected ? "bg-emerald-500" : "bg-amber-500"
-                      )}
-                      title={
-                        isLiveConnected
-                          ? "Connected to Google Sheets"
-                          : "Using Sheet Snapshot"
-                      }
-                    />
-                  </div>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    40/60 Profit Split
-                  </p>
-                </div>
+                <span className="flex-1 truncate">{biz.name}</span>
+                <span
+                  className={cn(
+                    "size-2 shrink-0 rounded-full transition-colors",
+                    isLiveConnected ? "bg-emerald-500" : "bg-amber-500"
+                  )}
+                  title={isLiveConnected ? "Live" : "Offline"}
+                />
               </button>
             );
           })}
         </nav>
 
-        <div className="mt-6">
-          <div className="mb-2 flex items-center gap-1.5 px-2">
-            <Layers className="size-3.5 text-muted-foreground" />
-            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Expand Portfolio
-            </span>
-          </div>
-          {UPCOMING_BUSINESS_SLOTS.map((slot) => (
-            <div
-              key={slot.id}
-              className="rounded-lg border border-dashed border-border bg-muted/30 p-3 text-xs text-muted-foreground"
-            >
-              <div className="flex items-center gap-2 font-medium text-foreground/80">
-                <PlusCircle className="size-3.5 text-muted-foreground" />
-                <span>{slot.name}</span>
-              </div>
-              <p className="mt-1 leading-relaxed text-[11px]">
-                {slot.description}
-              </p>
-            </div>
-          ))}
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-dashed border-border px-2.5 py-2 text-xs text-muted-foreground">
+          <PlusCircle className="size-3.5 shrink-0" />
+          <span>More businesses soon</span>
         </div>
       </div>
 
       <Separator />
 
       {/* Footer Actions */}
-      <div className="space-y-2 p-3">
+      <div className="space-y-1.5 p-3">
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-start gap-2"
+          className="h-8 w-full justify-start gap-2 text-xs"
           onClick={onOpenSettings}
         >
-          <Settings className="size-4" />
-          <span>Sheet Sync Settings</span>
+          <Settings className="size-3.5" />
+          <span>Sync Settings</span>
         </Button>
 
-        {currentBiz?.spreadsheetUrl && (
-          <a
-            href={currentBiz.spreadsheetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <span>Open Google Sheet</span>
-            <ExternalLink className="size-3.5" />
-          </a>
-        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 w-full justify-start gap-2 text-xs text-muted-foreground hover:text-destructive"
+          onClick={onLockApp}
+        >
+          <LogOut className="size-3.5" />
+          <span>Lock</span>
+        </Button>
       </div>
     </aside>
   );

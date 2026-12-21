@@ -33,6 +33,9 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# clasp project id (keep scriptId local)
+backend/appscript/.clasp.json
+
 # vercel
 .vercel
 

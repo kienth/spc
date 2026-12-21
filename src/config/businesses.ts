@@ -18,9 +18,6 @@ export const BUSINESSES: BusinessDefinition[] = [
     shortDescription: "Daily sales, gallon inventory & 40/60 profit sharing",
     badge: "Active",
     accentColor: "sky",
-    spreadsheetId: "1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k",
-    spreadsheetUrl:
-      "https://docs.google.com/spreadsheets/d/1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k/edit",
     active: true,
   },
 ];

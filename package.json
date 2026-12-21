@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "clasp:login": "clasp login",
-    "clasp:create": "cd backend/appscript && clasp create --type sheets --title \"SPC Water Vendo API\" --parentId 1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k",
+    "clasp:create": "cd backend/appscript && clasp create --type sheets --title \"SPC Water Vendo API\"",
     "clasp:push": "cd backend/appscript && clasp push",
     "clasp:deploy": "cd backend/appscript && clasp deploy --description \"SPC Water Vendo API\"",
     "clasp:open": "cd backend/appscript && clasp open-script"

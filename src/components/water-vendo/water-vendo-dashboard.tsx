@@ -7,23 +7,21 @@ import {
   CloudOff,
   Download,
   Edit3,
+  Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Terminal,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PaginationControls } from "@/components/ui/pagination-controls";
 import {
   Select,
   SelectContent,
@@ -31,6 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -52,8 +51,11 @@ import {
   deleteRemoteBatch,
   deleteRemoteTransaction,
   fetchWaterVendoData,
+  getSavedApiPin,
   getSavedAppsScriptUrl,
   loadLocalBatches,
+  PinRequiredError,
+  saveApiPin,
   saveAppsScriptUrl,
   saveLocalBatches,
   testAppsScriptHealth,
@@ -66,6 +68,7 @@ import {
   DEFAULT_SEED_BATCHES,
   DEFAULT_WATER_VENDO_CONFIG,
   exportDailySummaryToCsv,
+  formatDateOnlyDisplay,
   formatMonthLabel,
   formatNumber,
   formatPHP,
@@ -100,64 +103,102 @@ export function WaterVendoDashboard({
   );
   const [apiUrl, setApiUrl] = useState("");
   const [draftApiUrl, setDraftApiUrl] = useState("");
+  const [apiPin, setApiPin] = useState("");
+  const [draftApiPin, setDraftApiPin] = useState("");
+  const [pinLocked, setPinLocked] = useState(false);
   const [isLive, setIsLive] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [deletingRow, setDeletingRow] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [healthMessage, setHealthMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Filters
+  // Filters & Pagination
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [dailyPage, setDailyPage] = useState(1);
+  const [dailyPageSize, setDailyPageSize] = useState(10);
+  const [txPage, setTxPage] = useState(1);
+  const [txPageSize, setTxPageSize] = useState(15);
 
-  // Transaction dialog
+  // Dialog / Sheet
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<WaterVendoTransaction | null>(null);
-
-  // Payout batches (synced to Google Sheet when live, or localStorage when in snapshot mode)
   const [batches, setBatches] = useState<PayoutBatch[]>(DEFAULT_SEED_BATCHES);
 
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const loadFromAppsScript = useCallback(
-    async (url: string) => {
+    async (url: string, pin?: string, silent = false) => {
       if (!url) {
         setIsLive(false);
+        setPinLocked(false);
+        setInitialLoading(false);
         onConnectionStatusChange(false);
         return;
       }
-      setLoading(true);
+      setSyncing(true);
       setSyncError(null);
       try {
-        const remote = await fetchWaterVendoData(url);
+        const remote = await fetchWaterVendoData(url, pin);
         setPayload(remote);
         if (Array.isArray(remote.batches)) {
           setBatches(remote.batches);
         }
+        setPinLocked(false);
         setIsLive(true);
         onConnectionStatusChange(true);
+        if (!silent) showToast("Synced with Google Sheet");
       } catch (err) {
         setIsLive(false);
         onConnectionStatusChange(false);
-        setSyncError(
-          err instanceof Error
-            ? err.message
-            : "Could not reach Apps Script Web App"
-        );
+        if (err instanceof PinRequiredError) {
+          setPinLocked(true);
+          setSyncError(null);
+        } else {
+          setPinLocked(false);
+          setSyncError(
+            err instanceof Error ? err.message : "Could not reach Apps Script"
+          );
+        }
       } finally {
-        setLoading(false);
+        setSyncing(false);
+        setInitialLoading(false);
       }
     },
-    [onConnectionStatusChange]
+    [onConnectionStatusChange, showToast]
   );
 
   useEffect(() => {
     setBatches(loadLocalBatches(DEFAULT_SEED_BATCHES));
     const saved = getSavedAppsScriptUrl();
+    const savedPin = getSavedApiPin();
     setApiUrl(saved);
     setDraftApiUrl(saved);
+    setApiPin(savedPin);
+    setDraftApiPin(savedPin);
     if (saved) {
-      void loadFromAppsScript(saved);
+      void loadFromAppsScript(saved, savedPin, true);
+    } else {
+      setInitialLoading(false);
     }
   }, [loadFromAppsScript]);
+
+  // Reset pagination when filters change
+  useEffect(() => {
+    setDailyPage(1);
+    setTxPage(1);
+  }, [selectedMonth, searchQuery, typeFilter]);
 
   const availableMonths = useMemo(
     () => getAvailableMonths(payload.dailySummary),
@@ -165,7 +206,7 @@ export function WaterVendoDashboard({
   );
 
   const filteredTransactions = useMemo(() => {
-    return payload.transactions.filter((tx) => {
+    const filtered = payload.transactions.filter((tx) => {
       if (selectedMonth !== "all" && !tx.dateKey.startsWith(selectedMonth)) {
         return false;
       }
@@ -180,12 +221,19 @@ export function WaterVendoDashboard({
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const hay = `${tx.time} ${tx.type} ${tx.category} ${tx.account} ${tx.notes} ${tx.amount}`.toLowerCase();
+        const hay =
+          `${tx.time} ${tx.type} ${tx.category} ${tx.account} ${tx.notes} ${tx.amount}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+    return [...filtered].reverse();
   }, [payload.transactions, selectedMonth, typeFilter, searchQuery]);
+
+  const paginatedTransactions = useMemo(() => {
+    const start = (txPage - 1) * txPageSize;
+    return filteredTransactions.slice(start, start + txPageSize);
+  }, [filteredTransactions, txPage, txPageSize]);
 
   const filteredAnalytics = useMemo(() => {
     const monthScopedTx =
@@ -198,14 +246,20 @@ export function WaterVendoDashboard({
   }, [payload.transactions, payload.config, selectedMonth]);
 
   const searchedDailySummary = useMemo(() => {
-    if (!searchQuery.trim()) return filteredAnalytics.dailySummary;
+    const base = [...filteredAnalytics.dailySummary].reverse();
+    if (!searchQuery.trim()) return base;
     const q = searchQuery.toLowerCase();
-    return filteredAnalytics.dailySummary.filter(
+    return base.filter(
       (row) =>
         row.date.toLowerCase().includes(q) ||
         row.notes.toLowerCase().includes(q)
     );
   }, [filteredAnalytics.dailySummary, searchQuery]);
+
+  const paginatedDailySummary = useMemo(() => {
+    const start = (dailyPage - 1) * dailyPageSize;
+    return searchedDailySummary.slice(start, start + dailyPageSize);
+  }, [searchedDailySummary, dailyPage, dailyPageSize]);
 
   async function handleSaveTransaction(
     input: TransactionFormInput,
@@ -213,23 +267,19 @@ export function WaterVendoDashboard({
   ) {
     if (isLive && apiUrl) {
       const updated = rowIndex
-        ? await updateRemoteTransaction(apiUrl, rowIndex, input)
-        : await createRemoteTransaction(apiUrl, input);
+        ? await updateRemoteTransaction(apiUrl, rowIndex, input, apiPin)
+        : await createRemoteTransaction(apiUrl, input, apiPin);
       setPayload(updated);
+      showToast(rowIndex ? "Transaction updated" : "Transaction saved");
       return;
     }
 
-    // Local snapshot mode mutation
     setPayload((prev) => {
       let nextTransactions: WaterVendoTransaction[];
       if (rowIndex) {
         nextTransactions = prev.transactions.map((tx) =>
           tx.rowIndex === rowIndex
-            ? {
-                ...tx,
-                ...input,
-                dateKey: parseDateKey(input.time),
-              }
+            ? { ...tx, ...input, dateKey: parseDateKey(input.time) }
             : tx
         );
       } else {
@@ -239,38 +289,42 @@ export function WaterVendoDashboard({
         );
         nextTransactions = [
           ...prev.transactions,
-          {
-            rowIndex: maxRow + 1,
-            ...input,
-            dateKey: parseDateKey(input.time),
-          },
+          { rowIndex: maxRow + 1, ...input, dateKey: parseDateKey(input.time) },
         ];
       }
       return buildPayloadFromTransactions(nextTransactions, prev.config);
     });
+    showToast(rowIndex ? "Transaction updated" : "Transaction added");
   }
 
   async function handleDeleteTransaction(tx: WaterVendoTransaction) {
     if (
       typeof window !== "undefined" &&
       !window.confirm(
-        `Delete ${tx.type} of ${formatPHP(tx.amount)} on ${tx.time}?`
+        `Delete ${tx.type} (${formatPHP(tx.amount)}) on ${formatDateOnlyDisplay(
+          tx.time
+        )}?`
       )
     ) {
       return;
     }
 
     if (isLive && apiUrl) {
-      setLoading(true);
+      setDeletingRow(tx.rowIndex);
       try {
-        const updated = await deleteRemoteTransaction(apiUrl, tx.rowIndex);
+        const updated = await deleteRemoteTransaction(
+          apiUrl,
+          tx.rowIndex,
+          apiPin
+        );
         setPayload(updated);
+        showToast("Transaction deleted");
       } catch (err) {
         setSyncError(
           err instanceof Error ? err.message : "Failed to delete row"
         );
       } finally {
-        setLoading(false);
+        setDeletingRow(null);
       }
       return;
     }
@@ -279,15 +333,17 @@ export function WaterVendoDashboard({
       const next = prev.transactions.filter((t) => t.rowIndex !== tx.rowIndex);
       return buildPayloadFromTransactions(next, prev.config);
     });
+    showToast("Transaction deleted");
   }
 
   async function handleCreateBatch(input: PayoutBatchFormInput) {
     if (isLive && apiUrl) {
-      const updated = await createRemoteBatch(apiUrl, input);
+      const updated = await createRemoteBatch(apiUrl, input, apiPin);
       setPayload(updated);
       if (Array.isArray(updated.batches)) {
         setBatches(updated.batches);
       }
+      showToast("Batch created");
       return;
     }
 
@@ -308,6 +364,7 @@ export function WaterVendoDashboard({
       saveLocalBatches(next);
       return next;
     });
+    showToast("Batch created");
   }
 
   async function handleUpdateBatchPayment(
@@ -315,11 +372,17 @@ export function WaterVendoDashboard({
     updates: { spcPaid?: boolean; partnerPaid?: boolean; markAllPaid?: boolean }
   ) {
     if (isLive && apiUrl) {
-      const updated = await updateRemoteBatchPayment(apiUrl, batchId, updates);
+      const updated = await updateRemoteBatchPayment(
+        apiUrl,
+        batchId,
+        updates,
+        apiPin
+      );
       setPayload(updated);
       if (Array.isArray(updated.batches)) {
         setBatches(updated.batches);
       }
+      showToast(updates.markAllPaid ? "Batch settled" : "Payout updated");
       return;
     }
 
@@ -361,15 +424,17 @@ export function WaterVendoDashboard({
       saveLocalBatches(next);
       return next;
     });
+    showToast(updates.markAllPaid ? "Batch settled" : "Payout updated");
   }
 
   async function handleDeleteBatch(batchId: string) {
     if (isLive && apiUrl) {
-      const updated = await deleteRemoteBatch(apiUrl, batchId);
+      const updated = await deleteRemoteBatch(apiUrl, batchId, apiPin);
       setPayload(updated);
       if (Array.isArray(updated.batches)) {
         setBatches(updated.batches);
       }
+      showToast("Batch deleted");
       return;
     }
 
@@ -378,6 +443,7 @@ export function WaterVendoDashboard({
       saveLocalBatches(next);
       return next;
     });
+    showToast("Batch deleted");
   }
 
   function handleExportCsv() {
@@ -386,42 +452,49 @@ export function WaterVendoDashboard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `water-vendo-summary-${selectedMonth}.csv`;
+    a.download = `water-vendo-${selectedMonth}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    showToast("CSV exported");
   }
 
   async function handleTestConnection() {
     const trimmed = draftApiUrl.trim();
     if (!trimmed) {
-      setHealthMessage("Please enter a deployed Apps Script Web App URL.");
+      setHealthMessage("Enter your Web App URL first.");
       return;
     }
-    setHealthMessage("Testing connection...");
+    setHealthMessage("Testing...");
     try {
-      const res = await testAppsScriptHealth(trimmed);
+      const res = await testAppsScriptHealth(trimmed, draftApiPin.trim());
       if (res.ok) {
         setHealthMessage(
-          `Connected! Spreadsheet: "${res.spreadsheetName}" (${res.sheets?.join(", ")})`
+          `Connected · ${res.spreadsheetName}${res.pinRequired ? " (PIN on)" : ""}`
         );
+      } else if (res.unauthorized) {
+        setHealthMessage("Invalid PIN.");
       } else {
-        setHealthMessage(`Error: ${res.error || "Unknown response"}`);
+        setHealthMessage(res.error || "Connection error");
       }
     } catch (err) {
       setHealthMessage(
-        `Connection failed: ${err instanceof Error ? err.message : String(err)}`
+        err instanceof Error ? err.message : "Connection failed"
       );
     }
   }
 
   async function handleSaveApiUrl() {
     const trimmed = draftApiUrl.trim();
+    const trimmedPin = draftApiPin.trim();
     saveAppsScriptUrl(trimmed);
+    saveApiPin(trimmedPin);
     setApiUrl(trimmed);
+    setApiPin(trimmedPin);
     if (trimmed) {
-      await loadFromAppsScript(trimmed);
+      await loadFromAppsScript(trimmed, trimmedPin);
     } else {
       setIsLive(false);
+      setPinLocked(false);
       onConnectionStatusChange(false);
       setPayload(
         buildPayloadFromTransactions(
@@ -436,29 +509,27 @@ export function WaterVendoDashboard({
   const partnerPct = Math.round(payload.config.partnerShareRate * 100);
 
   return (
-    <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight">Water Vendo</h1>
-            {isLive ? (
-              <Badge className="gap-1 bg-emerald-600 text-white hover:bg-emerald-600">
-                <Cloud className="size-3" />
-                Live Google Sheet
-              </Badge>
-            ) : (
-              <Badge variant="secondary" className="gap-1 text-amber-700 dark:text-amber-300">
-                <CloudOff className="size-3" />
-                Sheet Snapshot
-              </Badge>
-            )}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Daily sales, gallon inventory (@ ₱{payload.config.gallonCost}/gal),
-            and {spcPct}/{partnerPct} profit sharing with{" "}
-            {payload.config.partnerName}.
-          </p>
+    <div className="space-y-5 animate-fade-in">
+      {/* Compact Responsive Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+            Water Vendo
+          </h1>
+          {isLive ? (
+            <Badge className="gap-1 bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/20 dark:text-emerald-300">
+              <Cloud className="size-3" />
+              Live
+            </Badge>
+          ) : (
+            <Badge variant="secondary" className="gap-1">
+              <CloudOff className="size-3" />
+              Offline
+            </Badge>
+          )}
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            ₱{payload.config.gallonCost}/gal · {spcPct}/{partnerPct}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -466,8 +537,8 @@ export function WaterVendoDashboard({
             value={selectedMonth}
             onValueChange={(v) => v && setSelectedMonth(v)}
           >
-            <SelectTrigger className="w-[165px]">
-              <SelectValue placeholder="Filter month" />
+            <SelectTrigger className="h-8 flex-1 text-xs sm:w-[150px] sm:flex-none">
+              <SelectValue placeholder="Month" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Months</SelectItem>
@@ -483,12 +554,15 @@ export function WaterVendoDashboard({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void loadFromAppsScript(apiUrl)}
-              disabled={loading}
-              className="gap-1.5"
+              onClick={() => void loadFromAppsScript(apiUrl, apiPin)}
+              disabled={syncing}
+              aria-label="Sync Google Sheet"
+              className="h-8 gap-1.5 px-2.5 text-xs"
             >
-              <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
-              Sync
+              <RefreshCw
+                className={`size-3.5 ${syncing ? "animate-spin" : ""}`}
+              />
+              <span className="hidden sm:inline">Sync</span>
             </Button>
           )}
 
@@ -496,10 +570,11 @@ export function WaterVendoDashboard({
             variant="outline"
             size="sm"
             onClick={handleExportCsv}
-            className="gap-1.5"
+            aria-label="Export CSV"
+            className="h-8 gap-1.5 px-2.5 text-xs"
           >
-            <Download className="size-4" />
-            CSV
+            <Download className="size-3.5" />
+            <span className="hidden sm:inline">CSV</span>
           </Button>
 
           <Button
@@ -508,388 +583,679 @@ export function WaterVendoDashboard({
               setEditingTx(null);
               setDialogOpen(true);
             }}
-            className="gap-1.5 bg-sky-600 text-white hover:bg-sky-700"
+            className="h-8 gap-1 bg-sky-600 px-3 text-xs text-white transition-transform hover:bg-sky-700 active:scale-[0.98]"
           >
-            <Plus className="size-4" />
-            Add Transaction
+            <Plus className="size-3.5" />
+            Add
           </Button>
         </div>
       </div>
 
+      {/* PIN Unlock Banner */}
+      {pinLocked && (
+        <Card className="border-amber-500/40 bg-amber-500/5 animate-fade-in">
+          <CardContent className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Lock className="size-4 shrink-0 text-amber-600" />
+              <span>PIN required</span>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveApiUrl();
+              }}
+              className="flex items-center gap-2"
+            >
+              <Input
+                type="password"
+                placeholder="Enter PIN"
+                value={draftApiPin}
+                onChange={(e) => setDraftApiPin(e.target.value)}
+                className="h-8 w-full sm:w-40"
+              />
+              <Button type="submit" size="sm" disabled={syncing} className="h-8">
+                {syncing ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  "Unlock"
+                )}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
       {syncError && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          Sync error: {syncError}
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive animate-fade-in">
+          {syncError}
         </div>
       )}
 
-      {/* Main Content Tabs */}
+      {/* Responsive Scrollable Tabs */}
       <Tabs value={activeTab} onValueChange={onActiveTabChange}>
-        <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="batches">
-            Batch Payouts ({batches.length})
-          </TabsTrigger>
-          <TabsTrigger value="daily">Daily Summary &amp; Shares</TabsTrigger>
-          <TabsTrigger value="transactions">
-            Transactions ({filteredTransactions.length})
-          </TabsTrigger>
-          <TabsTrigger value="settings">Sheet Sync &amp; Clasp</TabsTrigger>
-        </TabsList>
+        <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
+          <TabsList className="inline-flex w-max min-w-full justify-start sm:w-auto sm:min-w-0">
+            <TabsTrigger value="overview" className="px-3 text-xs sm:text-sm">
+              Overview
+            </TabsTrigger>
+            <TabsTrigger value="batches" className="px-3 text-xs sm:text-sm">
+              Batches ({batches.length})
+            </TabsTrigger>
+            <TabsTrigger value="daily" className="px-3 text-xs sm:text-sm">
+              Daily
+            </TabsTrigger>
+            <TabsTrigger
+              value="transactions"
+              className="px-3 text-xs sm:text-sm"
+            >
+              Ledger ({filteredTransactions.length})
+            </TabsTrigger>
+            <TabsTrigger value="settings" className="px-3 text-xs sm:text-sm">
+              Sync
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
-        {/* OVERVIEW TAB */}
-        <TabsContent value="overview" className="mt-4 space-y-6">
+        {/* OVERVIEW */}
+        <TabsContent
+          value="overview"
+          className="mt-4 space-y-5 animate-fade-in"
+        >
           <KpiCards
             totals={filteredAnalytics.totals}
             config={payload.config}
             operatingDays={filteredAnalytics.dailySummary.length}
+            loading={initialLoading}
           />
 
           <ChartsPanel
             dailySummary={filteredAnalytics.dailySummary}
             config={payload.config}
+            loading={initialLoading}
           />
 
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-base">Recent Daily Entries</CardTitle>
-                <CardDescription>
-                  Latest 6 operating days from Daily Summary &amp; Shares
-                </CardDescription>
-              </div>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-semibold">
+                Recent Days
+              </CardTitle>
               <Button
                 variant="ghost"
                 size="sm"
+                className="h-7 text-xs"
                 onClick={() => onActiveTabChange("daily")}
               >
-                View all
+                All ({filteredAnalytics.dailySummary.length})
               </Button>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Date</TableHead>
-                      <TableHead className="text-right">Sales</TableHead>
-                      <TableHead className="text-right">Gallon Exp.</TableHead>
-                      <TableHead className="text-right">Gallons</TableHead>
-                      <TableHead className="text-right">Net Amount</TableHead>
-                      <TableHead className="text-right">
-                        SPC ({spcPct}%)
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {payload.config.partnerName} ({partnerPct}%)
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
+              {initialLoading ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3, 4].map((i) => (
+                    <Skeleton key={i} className="h-10 w-full" />
+                  ))}
+                </div>
+              ) : filteredAnalytics.dailySummary.length === 0 ? (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  No daily records yet
+                </p>
+              ) : (
+                <>
+                  {/* Mobile Recent Cards */}
+                  <div className="space-y-2 sm:hidden">
                     {[...filteredAnalytics.dailySummary]
                       .reverse()
-                      .slice(0, 6)
+                      .slice(0, 5)
                       .map((row) => (
-                        <TableRow key={row.date}>
-                          <TableCell className="font-medium">
-                            {row.date}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatPHP(row.salesAmount)}
-                          </TableCell>
-                          <TableCell className="text-right text-rose-600 dark:text-rose-400">
-                            {formatPHP(row.gallonExpense)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatNumber(row.gallonCount, 0)}
-                          </TableCell>
-                          <TableCell
-                            className={`text-right font-semibold ${
-                              row.netAmount < 0
-                                ? "text-rose-600"
-                                : "text-emerald-600 dark:text-emerald-400"
-                            }`}
-                          >
-                            {formatPHP(row.netAmount)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatPHP(row.spcShare)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatPHP(row.partnerShare)}
-                          </TableCell>
-                        </TableRow>
+                        <div
+                          key={row.date}
+                          className="rounded-lg border border-border/70 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold tabular-nums">
+                              {row.date}
+                            </span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                row.netAmount < 0
+                                  ? "text-rose-600"
+                                  : "text-emerald-600 dark:text-emerald-400"
+                              }`}
+                            >
+                              {formatPHP(row.netAmount)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                            <span>Sales {formatPHP(row.salesAmount)}</span>
+                            <span>{formatNumber(row.gallonCount, 0)} gal</span>
+                            <span>SPC {formatPHP(row.spcShare)}</span>
+                          </div>
+                        </div>
                       ))}
-                  </TableBody>
-                </Table>
-              </div>
+                  </div>
+
+                  {/* Desktop Recent Table */}
+                  <div className="hidden overflow-x-auto sm:block">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Date</TableHead>
+                          <TableHead className="text-right">Sales</TableHead>
+                          <TableHead className="text-right">Exp.</TableHead>
+                          <TableHead className="text-right">Gal</TableHead>
+                          <TableHead className="text-right">Net</TableHead>
+                          <TableHead className="text-right">
+                            SPC ({spcPct}%)
+                          </TableHead>
+                          <TableHead className="text-right">
+                            {payload.config.partnerName} ({partnerPct}%)
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...filteredAnalytics.dailySummary]
+                          .reverse()
+                          .slice(0, 5)
+                          .map((row) => (
+                            <TableRow key={row.date}>
+                              <TableCell className="font-medium tabular-nums">
+                                {row.date}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatPHP(row.salesAmount)}
+                              </TableCell>
+                              <TableCell className="text-right text-rose-600 tabular-nums dark:text-rose-400">
+                                {formatPHP(row.gallonExpense)}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatNumber(row.gallonCount, 0)}
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-semibold tabular-nums ${
+                                  row.netAmount < 0
+                                    ? "text-rose-600"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }`}
+                              >
+                                {formatPHP(row.netAmount)}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatPHP(row.spcShare)}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatPHP(row.partnerShare)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
-        {/* BATCH PAYOUTS TAB */}
+        {/* BATCH PAYOUTS */}
         <TabsContent value="batches" className="mt-4">
           <BatchPayouts
             batches={batches}
             transactions={payload.transactions}
             config={payload.config}
-            isLiveConnected={isLive}
+            loading={initialLoading}
             onCreateBatch={handleCreateBatch}
             onUpdatePayment={handleUpdateBatchPayment}
             onDeleteBatch={handleDeleteBatch}
           />
         </TabsContent>
 
-        {/* DAILY SUMMARY & SHARES TAB */}
-        <TabsContent value="daily" className="mt-4 space-y-4">
+        {/* DAILY SUMMARY */}
+        <TabsContent value="daily" className="mt-4 animate-fade-in">
           <Card>
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-base">
-                  Daily Summary &amp; Profit Sharing
-                </CardTitle>
-                <CardDescription>
-                  Consolidated daily performance matching your Google Sheet tab
-                </CardDescription>
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+            <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+              <CardTitle className="text-sm font-semibold">
+                Daily Summary &amp; Shares
+              </CardTitle>
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
                 <Input
-                  placeholder="Search date or notes..."
+                  placeholder="Search date or note..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-8"
+                  className="h-8 pl-8 text-xs"
                 />
               </div>
             </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Date</TableHead>
-                      <TableHead className="text-right">Sales Amount</TableHead>
-                      <TableHead className="text-right">
-                        Gallon Expense
-                      </TableHead>
-                      <TableHead className="text-right">
-                        Gallon Count (Qty)
-                      </TableHead>
-                      <TableHead className="text-right">Net Amount</TableHead>
-                      <TableHead className="text-right">
-                        SPC Shares ({spcPct}%)
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {payload.config.partnerName} ({partnerPct}%)
-                      </TableHead>
-                      <TableHead>Notes</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {searchedDailySummary.map((row) => (
-                      <TableRow key={row.date}>
-                        <TableCell className="font-medium whitespace-nowrap">
-                          {row.date}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatPHP(row.salesAmount)}
-                        </TableCell>
-                        <TableCell className="text-right text-rose-600 dark:text-rose-400">
-                          {formatPHP(row.gallonExpense)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatNumber(row.gallonCount, 0)}
-                        </TableCell>
-                        <TableCell
-                          className={`text-right font-semibold ${
-                            row.netAmount < 0
-                              ? "text-rose-600"
-                              : "text-emerald-600 dark:text-emerald-400"
-                          }`}
-                        >
-                          {formatPHP(row.netAmount)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatPHP(row.spcShare)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatPHP(row.partnerShare)}
-                        </TableCell>
-                        <TableCell className="max-w-[220px] truncate text-xs text-muted-foreground">
-                          {row.notes || "—"}
-                        </TableCell>
-                      </TableRow>
+            <CardContent className="space-y-4">
+              {initialLoading ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3, 4, 5].map((i) => (
+                    <Skeleton key={i} className="h-10 w-full" />
+                  ))}
+                </div>
+              ) : searchedDailySummary.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">
+                  No matching daily records
+                </p>
+              ) : (
+                <>
+                  {/* Mobile Daily Cards */}
+                  <div className="space-y-2.5 sm:hidden">
+                    {paginatedDailySummary.map((row) => (
+                      <div
+                        key={row.date}
+                        className="rounded-lg border border-border/80 p-3 text-xs transition-colors hover:bg-muted/30"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold tabular-nums">
+                            {row.date}
+                          </span>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              row.netAmount < 0
+                                ? "text-rose-600"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }`}
+                          >
+                            Net {formatPHP(row.netAmount)}
+                          </span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+                          <div>
+                            <span className="block text-muted-foreground">
+                              Sales
+                            </span>
+                            <span className="font-medium">
+                              {formatPHP(row.salesAmount)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-muted-foreground">
+                              Expense
+                            </span>
+                            <span className="font-medium text-rose-600 dark:text-rose-400">
+                              {formatPHP(row.gallonExpense)} (
+                              {formatNumber(row.gallonCount, 0)}g)
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-muted-foreground">
+                              SPC / {payload.config.partnerName.split(" ")[0]}
+                            </span>
+                            <span className="font-medium">
+                              {formatPHP(row.spcShare)} /{" "}
+                              {formatPHP(row.partnerShare)}
+                            </span>
+                          </div>
+                        </div>
+                        {row.notes && (
+                          <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+                            {row.notes}
+                          </p>
+                        )}
+                      </div>
                     ))}
-                  </TableBody>
-                  <TableFooter>
-                    <TableRow className="font-bold">
-                      <TableCell>Total</TableCell>
-                      <TableCell className="text-right">
-                        {formatPHP(filteredAnalytics.totals.totalSales)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatPHP(filteredAnalytics.totals.gallonExpense)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatNumber(filteredAnalytics.totals.gallonsSold, 0)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatPHP(filteredAnalytics.totals.netProfit)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatPHP(filteredAnalytics.totals.spcShare)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatPHP(filteredAnalytics.totals.partnerShare)}
-                      </TableCell>
-                      <TableCell />
-                    </TableRow>
-                  </TableFooter>
-                </Table>
-              </div>
+                  </div>
+
+                  {/* Desktop Daily Table */}
+                  <div className="hidden overflow-x-auto sm:block">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Date</TableHead>
+                          <TableHead className="text-right">Sales</TableHead>
+                          <TableHead className="text-right">Exp.</TableHead>
+                          <TableHead className="text-right">Gal</TableHead>
+                          <TableHead className="text-right">Net</TableHead>
+                          <TableHead className="text-right">
+                            SPC ({spcPct}%)
+                          </TableHead>
+                          <TableHead className="text-right">
+                            {payload.config.partnerName} ({partnerPct}%)
+                          </TableHead>
+                          <TableHead>Notes</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedDailySummary.map((row) => (
+                          <TableRow key={row.date}>
+                            <TableCell className="font-medium whitespace-nowrap tabular-nums">
+                              {row.date}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {formatPHP(row.salesAmount)}
+                            </TableCell>
+                            <TableCell className="text-right text-rose-600 tabular-nums dark:text-rose-400">
+                              {formatPHP(row.gallonExpense)}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {formatNumber(row.gallonCount, 0)}
+                            </TableCell>
+                            <TableCell
+                              className={`text-right font-semibold tabular-nums ${
+                                row.netAmount < 0
+                                  ? "text-rose-600"
+                                  : "text-emerald-600 dark:text-emerald-400"
+                              }`}
+                            >
+                              {formatPHP(row.netAmount)}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {formatPHP(row.spcShare)}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {formatPHP(row.partnerShare)}
+                            </TableCell>
+                            <TableCell className="max-w-[180px] truncate text-xs text-muted-foreground">
+                              {row.notes || "—"}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                      <TableFooter>
+                        <TableRow className="font-bold tabular-nums">
+                          <TableCell>Total</TableCell>
+                          <TableCell className="text-right">
+                            {formatPHP(filteredAnalytics.totals.totalSales)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatPHP(filteredAnalytics.totals.gallonExpense)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatNumber(
+                              filteredAnalytics.totals.gallonsSold,
+                              0
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatPHP(filteredAnalytics.totals.netProfit)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatPHP(filteredAnalytics.totals.spcShare)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatPHP(filteredAnalytics.totals.partnerShare)}
+                          </TableCell>
+                          <TableCell />
+                        </TableRow>
+                      </TableFooter>
+                    </Table>
+                  </div>
+
+                  <PaginationControls
+                    currentPage={dailyPage}
+                    totalItems={searchedDailySummary.length}
+                    pageSize={dailyPageSize}
+                    onPageChange={setDailyPage}
+                    onPageSizeChange={(size) => {
+                      setDailyPageSize(size);
+                      setDailyPage(1);
+                    }}
+                  />
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
-        {/* RAW TRANSACTIONS TAB */}
-        <TabsContent value="transactions" className="mt-4 space-y-4">
+        {/* TRANSACTIONS LEDGER */}
+        <TabsContent value="transactions" className="mt-4 animate-fade-in">
           <Card>
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-base">
-                  Transaction Ledger ({payload.sheetName})
-                </CardTitle>
-                <CardDescription>
-                  Raw income and expense entries synced with Google Sheets
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative w-full sm:w-56">
-                  <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+            <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+              <CardTitle className="text-sm font-semibold">Ledger</CardTitle>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-52 sm:flex-none">
+                  <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
                   <Input
-                    placeholder="Search transactions..."
+                    placeholder="Search..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-8"
+                    className="h-8 pl-8 text-xs"
                   />
                 </div>
                 <Select
                   value={typeFilter}
                   onValueChange={(v) => v && setTypeFilter(v)}
                 >
-                  <SelectTrigger className="w-[130px]">
+                  <SelectTrigger className="h-8 w-[115px] text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    <SelectItem value="income">(+) Income</SelectItem>
-                    <SelectItem value="expense">(-) Expense</SelectItem>
+                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="income">Income</SelectItem>
+                    <SelectItem value="expense">Expense</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Time</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead className="text-right">Amount</TableHead>
-                      <TableHead>Category</TableHead>
-                      <TableHead>Account</TableHead>
-                      <TableHead>Notes</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {[...filteredTransactions].reverse().map((tx) => {
+            <CardContent className="space-y-4">
+              {initialLoading ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3, 4, 5].map((i) => (
+                    <Skeleton key={i} className="h-11 w-full" />
+                  ))}
+                </div>
+              ) : filteredTransactions.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">
+                  No matching transactions
+                </p>
+              ) : (
+                <>
+                  {/* Mobile Ledger Cards */}
+                  <div className="space-y-2 sm:hidden">
+                    {paginatedTransactions.map((tx) => {
                       const isIncome = tx.type.toLowerCase().includes("income");
+                      const isDel = deletingRow === tx.rowIndex;
                       return (
-                        <TableRow key={`${tx.rowIndex}-${tx.time}`}>
-                          <TableCell className="whitespace-nowrap text-xs font-medium">
-                            {tx.time}
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={isIncome ? "default" : "destructive"}
-                              className={
-                                isIncome
-                                  ? "bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/20 dark:text-emerald-300"
-                                  : "bg-rose-600/15 text-rose-700 hover:bg-rose-600/20 dark:text-rose-300"
-                              }
-                            >
-                              {tx.type}
-                            </Badge>
-                          </TableCell>
-                          <TableCell
-                            className={`text-right font-semibold ${
-                              isIncome
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-rose-600 dark:text-rose-400"
-                            }`}
-                          >
-                            {isIncome ? "+" : "-"}
-                            {formatPHP(tx.amount)}
-                          </TableCell>
-                          <TableCell>{tx.category}</TableCell>
-                          <TableCell>{tx.account}</TableCell>
-                          <TableCell className="max-w-[200px] truncate text-xs text-muted-foreground">
-                            {tx.notes || "—"}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                title="Edit transaction"
-                                onClick={() => {
-                                  setEditingTx(tx);
-                                  setDialogOpen(true);
-                                }}
+                        <div
+                          key={`${tx.rowIndex}-${tx.time}`}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/80 p-3 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold tabular-nums">
+                                {formatDateOnlyDisplay(tx.time)}
+                              </span>
+                              <Badge
+                                variant="secondary"
+                                className="h-4 px-1.5 text-[10px]"
                               >
-                                <Edit3 className="size-3.5" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                title="Delete transaction"
-                                className="text-destructive hover:text-destructive"
-                                onClick={() => void handleDeleteTransaction(tx)}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
+                                {tx.category}
+                              </Badge>
+                              <span className="text-[11px] text-muted-foreground">
+                                {tx.account}
+                              </span>
                             </div>
-                          </TableCell>
-                        </TableRow>
+                            {tx.notes && (
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                {tx.notes}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-bold tabular-nums ${
+                                isIncome
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {isIncome ? "+" : "-"}
+                              {formatPHP(tx.amount)}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="Edit"
+                              onClick={() => {
+                                setEditingTx(tx);
+                                setDialogOpen(true);
+                              }}
+                            >
+                              <Edit3 className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="Delete"
+                              disabled={isDel}
+                              className="text-muted-foreground hover:text-destructive"
+                              onClick={() => void handleDeleteTransaction(tx)}
+                            >
+                              {isDel ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="size-3.5" />
+                              )}
+                            </Button>
+                          </div>
+                        </div>
                       );
                     })}
-                  </TableBody>
-                </Table>
-              </div>
+                  </div>
+
+                  {/* Desktop Ledger Table */}
+                  <div className="hidden overflow-x-auto sm:block">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Date</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead className="text-right">Amount</TableHead>
+                          <TableHead>Category</TableHead>
+                          <TableHead>Account</TableHead>
+                          <TableHead>Notes</TableHead>
+                          <TableHead className="text-right">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedTransactions.map((tx) => {
+                          const isIncome = tx.type
+                            .toLowerCase()
+                            .includes("income");
+                          const isDel = deletingRow === tx.rowIndex;
+                          return (
+                            <TableRow key={`${tx.rowIndex}-${tx.time}`}>
+                              <TableCell className="whitespace-nowrap text-xs font-medium tabular-nums">
+                                {formatDateOnlyDisplay(tx.time)}
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={isIncome ? "default" : "destructive"}
+                                  className={
+                                    isIncome
+                                      ? "bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/20 dark:text-emerald-300"
+                                      : "bg-rose-600/15 text-rose-700 hover:bg-rose-600/20 dark:text-rose-300"
+                                  }
+                                >
+                                  {isIncome ? "Income" : "Expense"}
+                                </Badge>
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-semibold tabular-nums ${
+                                  isIncome
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : "text-rose-600 dark:text-rose-400"
+                                }`}
+                              >
+                                {isIncome ? "+" : "-"}
+                                {formatPHP(tx.amount)}
+                              </TableCell>
+                              <TableCell>{tx.category}</TableCell>
+                              <TableCell>{tx.account}</TableCell>
+                              <TableCell className="max-w-[180px] truncate text-xs text-muted-foreground">
+                                {tx.notes || "—"}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <div className="flex justify-end gap-1">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Edit"
+                                    onClick={() => {
+                                      setEditingTx(tx);
+                                      setDialogOpen(true);
+                                    }}
+                                  >
+                                    <Edit3 className="size-3.5" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Delete"
+                                    disabled={isDel}
+                                    className="text-muted-foreground hover:text-destructive"
+                                    onClick={() =>
+                                      void handleDeleteTransaction(tx)
+                                    }
+                                  >
+                                    {isDel ? (
+                                      <Loader2 className="size-3.5 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="size-3.5" />
+                                    )}
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <PaginationControls
+                    currentPage={txPage}
+                    totalItems={filteredTransactions.length}
+                    pageSize={txPageSize}
+                    pageSizeOptions={[15, 30, 50]}
+                    onPageChange={setTxPage}
+                    onPageSizeChange={(size) => {
+                      setTxPageSize(size);
+                      setTxPage(1);
+                    }}
+                  />
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
-        {/* SETTINGS & CLASP TAB */}
-        <TabsContent value="settings" className="mt-4 space-y-4">
+        {/* SYNC SETTINGS */}
+        <TabsContent value="settings" className="mt-4 animate-fade-in">
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Google Apps Script Connection
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-semibold">
+                  Apps Script Connection
                 </CardTitle>
-                <CardDescription>
-                  Connect your deployed Apps Script Web App URL to enable live
-                  read &amp; write sync with Google Sheets.
-                </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="apps-script-url">Web App URL (/exec)</Label>
+              <CardContent className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="apps-script-url">Web App URL</Label>
                   <Input
                     id="apps-script-url"
                     placeholder="https://script.google.com/macros/s/.../exec"
                     value={draftApiUrl}
                     onChange={(e) => setDraftApiUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="apps-script-pin"
+                    className="flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="size-3.5 text-emerald-600" />
+                    Access PIN
+                  </Label>
+                  <Input
+                    id="apps-script-pin"
+                    type="password"
+                    placeholder="API_PIN"
+                    value={draftApiPin}
+                    onChange={(e) => setDraftApiPin(e.target.value)}
                   />
                 </div>
 
@@ -899,94 +1265,45 @@ export function WaterVendoDashboard({
                     size="sm"
                     onClick={() => void handleTestConnection()}
                   >
-                    Test Connection
+                    Test
                   </Button>
-                  <Button size="sm" onClick={() => void handleSaveApiUrl()}>
+                  <Button
+                    size="sm"
+                    disabled={syncing}
+                    onClick={() => void handleSaveApiUrl()}
+                    className="gap-1.5 bg-sky-600 text-white hover:bg-sky-700"
+                  >
+                    {syncing && <Loader2 className="size-3.5 animate-spin" />}
                     Save &amp; Sync
                   </Button>
                 </div>
 
                 {healthMessage && (
-                  <div className="flex items-start gap-2 rounded-md bg-muted p-3 text-xs">
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-sky-600" />
-                    <span>{healthMessage}</span>
+                  <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs">
+                    <CheckCircle2 className="size-3.5 shrink-0 text-sky-600" />
+                    <span className="truncate">{healthMessage}</span>
                   </div>
                 )}
-
-                <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">
-                    Connected Spreadsheet ID
-                  </p>
-                  <code className="mt-1 block break-all font-mono text-[11px]">
-                    1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k
-                  </code>
-                </div>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
                   <Terminal className="size-4" />
-                  Deploy Backend via Clasp
+                  Clasp Commands
                 </CardTitle>
-                <CardDescription>
-                  Push and deploy <code>backend/appscript/Code.gs</code> from
-                  your terminal using clasp.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3 text-xs">
                 <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
-{`# 1. Login to Google Apps Script
-npm run clasp:login
-
-# 2. Bind new Apps Script project to your Sheet
-npm run clasp:create
-
-# 3. Push Code.gs & appsscript.json
+{`npm run clasp:login
 npm run clasp:push
-
-# 4. Deploy as Web App
 npm run clasp:deploy
-
-# 5. Open in browser to copy the Web App URL
 npm run clasp:open`}
                 </pre>
-                <div className="space-y-1.5 rounded-lg border border-sky-500/25 bg-sky-500/5 p-3 text-xs">
-                  <p className="font-semibold text-sky-700 dark:text-sky-300">
-                    Where to find your Web App URL:
-                  </p>
-                  <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
-                    <li>
-                      Run <code className="font-mono">npm run clasp:open</code>{" "}
-                      (or open your Google Sheet &rarr; <strong>Extensions</strong>{" "}
-                      &rarr; <strong>Apps Script</strong>).
-                    </li>
-                    <li>
-                      Click <strong>Deploy</strong> (top right) &rarr;{" "}
-                      <strong>New deployment</strong> (or{" "}
-                      <strong>Manage deployments</strong>).
-                    </li>
-                    <li>
-                      Choose type <strong>Web app</strong>, set{" "}
-                      <strong>Execute as: Me</strong> and{" "}
-                      <strong>Who has access: Anyone</strong>, then click{" "}
-                      <strong>Deploy</strong>.
-                    </li>
-                    <li>
-                      Copy the <strong>Web app URL</strong> (starts with{" "}
-                      <code className="font-mono">
-                        https://script.google.com/macros/s/.../exec
-                      </code>
-                      ) and paste it on the left!
-                    </li>
-                  </ol>
-                </div>
                 <p className="text-muted-foreground">
-                  For GitHub Pages deployment, add{" "}
-                  <code className="font-mono">NEXT_PUBLIC_APPS_SCRIPT_URL</code>{" "}
-                  as a repository variable in GitHub Settings &rarr; Secrets and
-                  variables &rarr; Actions.
+                  Set <code className="font-mono">API_PIN</code> in Apps Script
+                  Project Settings &rarr; Script Properties.
                 </p>
               </CardContent>
             </Card>
@@ -994,13 +1311,23 @@ npm run clasp:open`}
         </TabsContent>
       </Tabs>
 
+      {/* Responsive Add / Edit Transaction Dialog / Bottom Sheet */}
       <TransactionDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         editingTransaction={editingTx}
         onSubmit={handleSaveTransaction}
-        isLiveConnected={isLive}
       />
+
+      {/* Lightweight Toast Notification */}
+      {toast && (
+        <div className="fixed right-4 bottom-4 left-4 z-50 flex justify-center pointer-events-none sm:left-auto">
+          <div className="flex items-center gap-2 rounded-full border border-border bg-foreground px-4 py-2 text-xs font-medium text-background shadow-lg animate-fade-in">
+            <CheckCircle2 className="size-3.5 text-emerald-400" />
+            <span>{toast}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

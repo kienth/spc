@@ -43,12 +43,16 @@ export function formatSheetTimestamp(date: Date): string {
   const mon = months[date.getMonth()];
   const day = String(date.getDate()).padStart(2, "0");
   const year = date.getFullYear();
-  let hours = date.getHours();
-  const ampm = hours >= 12 ? "PM" : "AM";
-  hours = hours % 12;
-  if (hours === 0) hours = 12;
-  const mins = String(date.getMinutes()).padStart(2, "0");
-  return `${mon} ${day}, ${year} ${hours}:${mins} ${ampm}`;
+  return `${mon} ${day}, ${year}`;
+}
+
+export function formatDateOnlyDisplay(value: string): string {
+  if (!value || !value.trim()) return "";
+  const parsed = new Date(value);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatSheetTimestamp(parsed);
+  }
+  return value.trim();
 }
 
 export function formatPHP(value: number): string {
@@ -195,8 +199,8 @@ export function buildPayloadFromTransactions(
   return {
     ok: true,
     business: "water-vendo",
-    spreadsheetId: "1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k",
-    sheetName: "export_12_20_26_1019",
+    spreadsheetId: "",
+    sheetName: "Transactions",
     updatedAt: new Date().toISOString(),
     config,
     totals,
@@ -270,18 +274,5 @@ export function computeBatchMetrics(
   };
 }
 
-export const DEFAULT_SEED_BATCHES: PayoutBatch[] = [
-  {
-    id: "batch-nov29-dec13-2026",
-    name: "Nov 29 – Dec 13, 2026",
-    startDate: "2026-11-29",
-    endDate: "2026-12-13",
-    spcPaid: false,
-    spcPaidAt: "",
-    partnerPaid: false,
-    partnerPaidAt: "",
-    notes: "Sample payout batch (Nov 29 – Dec 13)",
-    createdAt: "2026-12-14T00:00:00.000Z",
-  },
-];
+export const DEFAULT_SEED_BATCHES: PayoutBatch[] = [];
 

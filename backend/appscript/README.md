@@ -1,33 +1,34 @@
 # Water Vendo Google Apps Script Backend (`clasp`)
 
-This folder contains the Google Apps Script Web App backend that connects directly to the Water Vendo Google Sheet (`1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k`).
+This folder contains the Google Apps Script Web App backend for the Water Vendo Google Sheet.
 
 ## Setup & Deploy with `clasp`
 
 1. **Authenticate with Google:**
    ```bash
-   npx clasp login
+   npm run clasp:login
    ```
    *(Make sure the Apps Script API is enabled at https://script.google.com/home/usersettings)*
 
-2. **Create a new Apps Script project bound to the Google Sheet** (run from `backend/appscript`):
-   ```bash
-   cd backend/appscript
-   clasp create --type sheets --title "SPC Water Vendo API" --parentId 1EegDYeVXwDKzxnYz1DZzAxCQbRO7sGQYsbe7AG-ig5k
+2. **Configure `backend/appscript/.clasp.json`** (ignored by Git):
+   ```json
+   {
+     "scriptId": "YOUR_APPS_SCRIPT_ID",
+     "rootDir": "."
+   }
    ```
-   Or if you already have a Script ID, paste it into `backend/appscript/.clasp.json`.
 
 3. **Push code to Apps Script:**
    ```bash
    npm run clasp:push
    ```
 
-4. **Deploy as a Web App:**
-   ```bash
-   npm run clasp:deploy
-   ```
-   Or open the script editor with `npm run clasp:open` -> **Deploy** -> **New deployment** -> **Web app** -> Execute as **Me**, Who has access **Anyone**.
+4. **Set your secret PIN (recommended for public GitHub Pages):**
+   - Open the script editor (`npm run clasp:open`) → **Project Settings** → **Script Properties**.
+   - Add `API_PIN` with your chosen passcode.
 
-5. **Connect to the Next.js Frontend:**
-   - Copy the deployed Web App URL (`https://script.google.com/macros/s/.../exec`).
-   - Either paste it in the app's **Settings** tab (saved in browser localStorage) or set `NEXT_PUBLIC_APPS_SCRIPT_URL` in `.env.local` and GitHub Actions repository variables/secrets.
+5. **Deploy as a Web App:**
+   - **Deploy** → **New deployment** (or **Manage deployments → Edit → New version**) → **Web app** → Execute as **Me**, Who has access **Anyone**.
+
+6. **Connect to the Next.js Frontend:**
+   - Paste your `/exec` Web App URL and `API_PIN` in the app's **Sheet Sync & Clasp** tab.
